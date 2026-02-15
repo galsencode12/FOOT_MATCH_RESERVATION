@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="fr">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Réservation Terrain Foot Dakar</title>
+    <meta name="description" content="Réservez votre terrain de foot à Dakar en quelques clics.">
+
+    <!-- PWA Manifest -->
+    <link rel="manifest" href="./manifest.json">
+    <meta name="theme-color" content="#1a1a1a">
+
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+
+    <!-- Styles -->
+    <link rel="stylesheet" href="./style.css">
+
+    <!-- React & Babel -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <!-- Icons -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+</head>
+
+<body>
+    <div id="root"></div>
+
+    <!-- Application Logic -->
+    <script src="./db.js"></script>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+
+        // --- SVGs as Components (using Lucide global if available or SVGs directly) ---
+        const Icon = ({ name, size = 24, className = "" }) => {
+            useEffect(() => {
+                if (window.lucide) window.lucide.createIcons();
+            }, [name]);
+            return <i data-lucide={name} className={className} style={{ width: size, height: size, display: 'inline-block' }}></i>;
+        };
+
+        // --- Utils ---
+        const formatPrice = (price) => {
+            return new Intl.NumberFormat('fr-SN', { style: 'currency', currency: 'XOF' }).format(price);
+        };
+
+        const formatDate = (dateStr) => {
+            if (!dateStr) return '';
+            const date = new Date(dateStr);
+            return new Intl.DateTimeFormat('fr-FR', { weekday: 'long', day: 'numeric', month: 'long' }).format(date);
+        };
+
+        // --- Components ---
+
+        const Navbar = ({ onNavigate, currentView }) => {
+            return (
+                <nav className="glass nav-bar">
+                    <a href="#" className={`nav-item ${currentView === 'home' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('home'); }}>
+                        <Icon name="home" />
+                        <span>Accueil</span>
+                    </a>
+                    <a href="#" className={`nav-item ${currentView === 'booking' ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('booking'); }}>
+                        <Icon name="calendar" />
+                        <span>Réserver</span>
+                    </a>
+                    <a href="#" className={`nav-item ${currentView.includes('admin') ? 'active' : ''}`} onClick={(e) => { e.preventDefault(); onNavigate('admin-login'); }}>
+                        <Icon name="lock" />
+                        <span>Admin</span>
+                    </a>
+                </nav>
+            );
+        };
+
+        // --- Views ---
+
+        const HomeView = ({ field, onBook }) => {
+            if (!field) return <div>Chargement...</div>;
+
+            return (
+                <div className="container animate-fade-in">
+                    <div className="card glass" style={{ padding: 0, overflow: 'hidden' }}>
+                        <img src={field.image} alt={field.name} style={{ width: '100%', height: '200px', objectFit: 'cover' }} />
+                        <div style={{ padding: '1.5rem' }}>
+                            <h1>{field.name}</h1>
+                            <p style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                                <Icon name="map-pin" size={16} /> {field.location}
+                            </p>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: 'var(--accent-primary)', fontWeight: 'bold' }}>
+                                <Icon name="banknote" size={16} /> {formatPrice(field.price)} / heure
+                            </div>
+                        </div>
+                    </div>
+
+                    <div className="card glass">
+                        <h3>À propos</h3>
+                        <p>{field.description || "Terrain synthétique de dernière génération."}</p>
+                        <div style={{ marginTop: '1rem' }}>
+                            <p><Icon name="check" size={16} /> Éclairage LED</p>
+                            <p><Icon name="check" size={16} /> Vestiaires</p>
+                            <p><Icon name="check" size={16} /> Parking sécurisé</p>
+                        </div>
+                    </div>
+
+                    <button className="btn-primary" onClick={onBook}>
+                        Réserver maintenant
+                    </button>
+                    <div style={{ height: '80px' }}></div>
+                </div>
+            );
+        };
+
+        const BookingView = ({ onConfirm, onBack }) => {
+            const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+            const [selectedTime, setSelectedTime] = useState(null);
+            const [loading, setLoading] = useState(false);
+            const [reservations, setReservations] = useState([]);
+            const [schedule] = useState(Array.from({ length: 9 }, (_, i) => `${16 + i}h00`)); // 16h to 00h
+
+            // Form state
+            const [name, setName] = useState('');
+            const [phone, setPhone] = useState('');
+            const [step, setStep] = useState(1); // 1: Time, 2: Info
+
+            useEffect(() => {
+                loadReservations();
+            }, [date]);
+
+            const loadReservations = async () => {
+                setLoading(true);
+                const data = await window.db.getReservations();
+                // Filter for selected date
+                const relevant = data.filter(r => r.date === date && r.status !== 'cancelled' && r.status !== 'rejected');
+                setReservations(relevant);
+                setLoading(false);
+            };
+
+            const isTimeTaken = (t) => {
+                return reservations.some(r => r.time === t);
+            };
+
+            const handleSubmit = async (e) => {
+                e.preventDefault();
+                if (!name || !phone || !selectedTime) return alert("Veuillez remplir tous les champs");
+
+                try {
+                    await onConfirm({
+                        clientName: name,
+                        clientPhone: phone,
+                        date,
+                        time: selectedTime
+                    });
+                } catch (err) {
+                    alert(err);
+                }
+            };
+
+            return (
+                <div className="container animate-fade-in">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '1rem', marginBottom: '1rem' }}>
+                        <button className="btn-secondary" style={{ padding: '0.5rem' }} onClick={onBack}><Icon name="arrow-left" /></button>
+                        <h2>Réservation</h2>
+                    </div>
+
+                    {step === 1 && (
+                        <>
+                            <div className="card glass">
+                                <label>Choisir une date</label>
+                                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} min={new Date().toISOString().split('T')[0]} />
+                            </div>
+
+                            <div className="card glass">
+                                <h3>Horaires disponibles</h3>
+                                <p style={{ marginBottom: '1rem' }}>{formatDate(date)}</p>
+
+                                {loading ? <p>Chargement...</p> : (
+                                    <div className="slots-grid">
+                                        {schedule.map(time => {
+                                            const taken = isTimeTaken(time);
+                                            return (
+                                                <div
+                                                    key={time}
+                                                    className={`slot-btn ${taken ? 'reserved' : 'available'} ${selectedTime === time ? 'selected' : ''}`}
+                                                    onClick={() => !taken && setSelectedTime(time)}
+                                                >
+                                                    {time}
+                                                    {taken && <div style={{ fontSize: '0.6rem' }}>Réservé</div>}
+                                                </div>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </div>
+
+                            <button
+                                className="btn-primary"
+                                disabled={!selectedTime}
+                                style={{ opacity: !selectedTime ? 0.5 : 1 }}
+                                onClick={() => setStep(2)}
+                            >
+                                Continuer
+                            </button>
+                        </>
+                    )}
+
+                    {step === 2 && (
+                        <form className="card glass animate-fade-in" onSubmit={handleSubmit}>
+                            <h3>Vos informations</h3>
+                            <p style={{ marginBottom: '1rem' }}>Pour la réservation de <b>{selectedTime}</b> le <b>{date}</b>.</p>
+
+                            <label>Nom complet</label>
+                            <input type="text" placeholder="Moussa Diop" value={name} onChange={e => setName(e.target.value)} required />
+
+                            <label>Numéro WhatsApp</label>
+                            <input type="tel" placeholder="77 000 00 00" value={phone} onChange={e => setPhone(e.target.value)} required />
+
+                            <div style={{ display: 'flex', gap: '1rem' }}>
+                                <button type="button" className="btn-secondary" onClick={() => setStep(1)} style={{ flex: 1 }}>Retour</button>
+                                <button type="submit" className="btn-primary" style={{ flex: 1 }}>Confirmer</button>
+                            </div>
+                        </form>
+                    )}
+                    <div style={{ height: '80px' }}></div>
+                </div>
+            );
+        };
+
+        const ConfirmationView = ({ reservation, onHome, whatsappNumber }) => {
+            const message = `Bonjour, je viens de réserver sur l'application. \nNom: ${reservation.clientName}\nDate: ${reservation.date}\nHeure: ${reservation.time}`;
+            const waLink = `https://wa.me/${whatsappNumber}?text=${encodeURIComponent(message)}`;
+
+            return (
+                <div className="container animate-fade-in" style={{ textAlign: 'center', paddingTop: '4rem' }}>
+                    <div className="glass card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem' }}>
+                        <div style={{ background: 'var(--success)', padding: '1rem', borderRadius: '50%', display: 'flex' }}>
+                            <Icon name="check" size={40} className="text-white" />
+                        </div>
+                        <h1>Réservation Confirmée!</h1>
+                        <p>Votre demande a été enregistrée.</p>
+
+                        <div style={{ background: 'rgba(255,255,255,0.05)', padding: '1rem', borderRadius: '12px', width: '100%', textAlign: 'left' }}>
+                            <p><strong>Nom:</strong> {reservation.clientName}</p>
+                            <p><strong>Date:</strong> {reservation.date}</p>
+                            <p><strong>Heure:</strong> {reservation.time}</p>
+                            <p><strong>Statut:</strong> <span className="status-badge status-pending">En attente</span></p>
+                        </div>
+
+                        <a href={waLink} target="_blank" className="btn-primary" style={{ textDecoration: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '8px' }}>
+                            <Icon name="message-circle" />
+                            Contacter le gérant
+                        </a>
+
+                        <button className="btn-secondary" onClick={onHome} style={{ width: '100%' }}>
+                            Retour à l'accueil
+                        </button>
+                    </div>
+                </div>
+            );
+        };
+
+        const AdminLogin = ({ onLogin }) => {
+            const [pass, setPass] = useState('');
+            const handleLogin = (e) => {
+                e.preventDefault();
+                if (pass === 'admin123') {
+                    onLogin();
+                } else {
+                    alert('Mot de passe incorrect');
+                }
+            };
+
+            return (
+                <div className="container animate-fade-in" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', minHeight: '80vh' }}>
+                    <h1>Espace Gérant</h1>
+                    <p style={{ marginBottom: '2rem' }}>Veuillez vous identifier pour accéder au planning.</p>
+                    <form onSubmit={handleLogin} className="card glass">
+                        <label>Code d'accès</label>
+                        <input type="password" value={pass} onChange={e => setPass(e.target.value)} placeholder="• • • • • •" />
+                        <button type="submit" className="btn-primary">Connexion</button>
+                    </form>
+                    <div style={{ height: '80px' }}></div>
+                </div>
+            );
+        };
+
+        const AdminDashboard = ({ onLogout }) => {
+            const [reservations, setReservations] = useState([]);
+            const [loading, setLoading] = useState(true);
+
+            useEffect(() => {
+                loadData();
+            }, []);
+
+            const loadData = async () => {
+                setLoading(true);
+                const res = await window.db.getReservations();
+                res.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+                setReservations(res);
+                setLoading(false);
+            };
+
+            const updateStatus = async (id, status) => {
+                if (!confirm(`Voulez-vous changer le statut à "${status}" ?`)) return;
+                await window.db.updateReservationStatus(id, status);
+                loadData();
+            };
+
+            const deleteRes = async (id) => {
+                if (!confirm('Supprimer cette réservation ?')) return;
+                await window.db.deleteReservation(id);
+                loadData();
+            };
+
+            return (
+                <div className="container animate-fade-in">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '2rem' }}>
+                        <h1>Tableau de bord</h1>
+                        <button className="btn-danger" onClick={onLogout}><Icon name="log-out" size={16} /></button>
+                    </div>
+
+                    <div className="card glass">
+                        <h3>Toutes les réservations</h3>
+                        {loading ? <p>Chargement...</p> : reservations.length === 0 ? <p>Aucune réservation.</p> : (
+                            <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+                                {reservations.map(r => (
+                                    <div key={r.id} style={{ padding: '1rem', background: 'rgba(0,0,0,0.2)', borderRadius: '12px' }}>
+                                        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '0.5rem' }}>
+                                            <span style={{ fontWeight: 'bold' }}>{r.clientName}</span>
+                                            <span className={`status-badge status-${r.status}`}>{r.status}</span>
+                                        </div>
+                                        <div style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', marginBottom: '1rem' }}>
+                                            <div style={{ display: 'flex', gap: '8px' }}><Icon name="calendar" size={14} /> {r.date} à {r.time}</div>
+                                            <div style={{ display: 'flex', gap: '8px' }}><Icon name="phone" size={14} /> {r.clientPhone}</div>
+                                        </div>
+
+                                        <div style={{ display: 'flex', gap: '8px' }}>
+                                            {r.status === 'pending' && (
+                                                <>
+                                                    <button className="btn-success" onClick={() => updateStatus(r.id, 'confirmed')}>Accepter</button>
+                                                    <button className="btn-danger" onClick={() => updateStatus(r.id, 'rejected')}>Refuser</button>
+                                                </>
+                                            )}
+                                            {r.status === 'confirmed' && (
+                                                <button className="btn-danger" onClick={() => updateStatus(r.id, 'cancelled')}>Annuler</button>
+                                            )}
+                                            <button className="btn-secondary" style={{ marginLeft: 'auto' }} onClick={() => deleteRes(r.id)}><Icon name="trash-2" size={16} /></button>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                    <div style={{ height: '80px' }}></div>
+                </div>
+            );
+        };
+
+        const App = () => {
+            const [view, setView] = useState('home');
+            const [field, setField] = useState(null);
+            const [lastReservation, setLastReservation] = useState(null);
+
+            useEffect(() => {
+                window.db.getField().then(setField);
+            }, []);
+
+            const handleBookingConfirm = async (reservationData) => {
+                try {
+                    const newRes = await window.db.createReservation(reservationData);
+                    setLastReservation(newRes);
+                    setView('confirmation');
+                } catch (error) {
+                    alert("Erreur: " + error);
+                }
+            };
+
+            const renderView = () => {
+                switch (view) {
+                    case 'home':
+                        return <HomeView field={field} onBook={() => setView('booking')} />;
+                    case 'booking':
+                        return <BookingView onConfirm={handleBookingConfirm} onBack={() => setView('home')} />;
+                    case 'confirmation':
+                        return <ConfirmationView reservation={lastReservation} onHome={() => setView('home')} whatsappNumber={field?.whatsappNumber} />;
+                    case 'admin-login':
+                        return <AdminLogin onLogin={() => setView('admin-dashboard')} />;
+                    case 'admin-dashboard':
+                        return <AdminDashboard onLogout={() => setView('home')} />;
+                    default:
+                        return <HomeView field={field} onBook={() => setView('booking')} />;
+                }
+            };
+
+            return (
+                <>
+                    {renderView()}
+                    <Navbar onNavigate={setView} currentView={view} />
+                </>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+
+    <script>
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js')
+                    .then(reg => console.log('SW registered!', reg))
+                    .catch(err => console.log('SW registration failed: ', err));
+            });
+        }
+        window.onload = () => {
+            if (window.lucide) lucide.createIcons();
+        }
+    </script>
+</body>
+
+</html>

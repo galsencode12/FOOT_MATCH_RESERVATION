@@ -1,0 +1,16 @@
+{
+    "name": "FootBooking Dakar",
+    "short_name": "FootBooking",
+    "start_url": "./index.html",
+    "display": "standalone",
+    "background_color": "#0f172a",
+    "theme_color": "#0f172a",
+    "description": "Réservez votre terrain de foot à Dakar.",
+    "icons": [
+        {
+            "src": "./icon.svg",
+            "sizes": "192x192 512x512",
+            "type": "image/svg+xml"
+        }
+    ]
+}
